@@ -1,20 +1,13 @@
-import nodemailer from 'nodemailer';
+
 import { config } from '../config.js';
 
-export function isMailConfigured() {
-  return Boolean(config.mail.user && config.mail.pass && config.mail.from);
-}
+const RESEND_API_URL = 'https://api.resend.com/emails';
 
-function createTransporter() {
-  return nodemailer.createTransport({
-    host: config.mail.host,
-    port: config.mail.port,
-    secure: config.mail.secure,
-    auth: {
-      user: config.mail.user,
-      pass: config.mail.pass,
-    },
-  });
+export function isMailConfigured() {
+  return Boolean(
+    process.env.RESEND_API_KEY &&
+    config.mail.from
+  );
 }
 
 function escapeHtml(value = '') {
@@ -26,14 +19,55 @@ function escapeHtml(value = '') {
     .replace(/'/g, '&#039;');
 }
 
-export async function sendPasswordResetEmail({ to, name, resetUrl }) {
-  if (!isMailConfigured()) return false;
+async function sendEmail({ fromName, to, subject, text, html, replyTo }) {
+  if (!isMailConfigured()) {
+    console.error('Email not configured: RESEND_API_KEY or MAIL_FROM missing.');
+    return false;
+  }
 
-  const transporter = createTransporter();
-  await transporter.sendMail({
-    from: `"LearnHub" <${config.mail.from}>`,
+  const payload = {
+    from: `${fromName} <${config.mail.from}>`,
+    to: Array.isArray(to) ? to : [to],
+    subject,
+    text,
+    html,
+  };
+
+  if (replyTo) {
+    payload.reply_to = replyTo;
+  }
+
+  const response = await fetch(RESEND_API_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    console.error('Resend email failed:', result);
+    throw new Error(
+      result.message || result.error || `Email API failed: ${response.status}`
+    );
+  }
+
+  console.log('Email sent successfully:', result.id);
+  return true;
+}
+
+export async function sendPasswordResetEmail({ to, name, resetUrl }) {
+  const safeName = escapeHtml(name || 'there');
+  const safeResetUrl = escapeHtml(resetUrl);
+
+  return sendEmail({
+    fromName: 'LearnHub',
     to,
     subject: 'Reset your LearnHub password',
+
     text: [
       `Hi ${name || 'there'},`,
       '',
@@ -44,13 +78,14 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
       '',
       'LearnHub',
     ].join('\n'),
+
     html: `
       <div style="font-family:Arial,sans-serif;line-height:1.5;color:#0f172a">
         <h2>Reset your LearnHub password</h2>
-        <p>Hi ${name || 'there'},</p>
+        <p>Hi ${safeName},</p>
         <p>We received a request to reset your LearnHub password.</p>
         <p>
-          <a href="${resetUrl}" style="display:inline-block;background:#6366f1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">
+          <a href="${safeResetUrl}" style="display:inline-block;background:#6366f1;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700">
             Reset password
           </a>
         </p>
@@ -59,19 +94,22 @@ export async function sendPasswordResetEmail({ to, name, resetUrl }) {
       </div>
     `,
   });
-
-  return true;
 }
 
-export async function sendContactRequestEmail({ to, name, email, subject, message, requestId }) {
-  if (!isMailConfigured()) return false;
-
-  const transporter = createTransporter();
-  await transporter.sendMail({
-    from: `"LearnHub Contact" <${config.mail.from}>`,
+export async function sendContactRequestEmail({
+  to,
+  name,
+  email,
+  subject,
+  message,
+  requestId,
+}) {
+  return sendEmail({
+    fromName: 'LearnHub Contact',
     to,
-    replyTo: `"${name}" <${email}>`,
+    replyTo: email,
     subject: `LearnHub contact: ${subject}`,
+
     text: [
       'New LearnHub contact request',
       '',
@@ -85,26 +123,26 @@ export async function sendContactRequestEmail({ to, name, email, subject, messag
     ]
       .filter(Boolean)
       .join('\n'),
+
     html: `
       <div style="font-family:Arial,sans-serif;line-height:1.5;color:#0f172a">
         <h2>New LearnHub contact request</h2>
         <p><strong>Name:</strong> ${escapeHtml(name)}</p>
         <p><strong>Email:</strong> ${escapeHtml(email)}</p>
         <p><strong>Subject:</strong> ${escapeHtml(subject)}</p>
-        ${requestId ? `<p><strong>Request ID:</strong> ${escapeHtml(requestId)}</p>` : ''}
+        ${
+          requestId
+            ? `<p><strong>Request ID:</strong> ${escapeHtml(requestId)}</p>`
+            : ''
+        }
         <hr style="border:0;border-top:1px solid #e2e8f0;margin:16px 0" />
         <p style="white-space:pre-line">${escapeHtml(message)}</p>
       </div>
     `,
   });
-
-  return true;
 }
 
 export async function sendContactAutoReplyEmail({ to, name, subject }) {
-  if (!isMailConfigured()) return false;
-
-  const transporter = createTransporter();
   const greeting = name ? `Hi ${name},` : 'Hello,';
 
   const textBody = [
@@ -123,11 +161,12 @@ export async function sendContactAutoReplyEmail({ to, name, subject }) {
     'LearnHub Support',
   ].join('\n');
 
-  await transporter.sendMail({
-    from: `"LearnHub Support" <${config.mail.from}>`,
+  return sendEmail({
+    fromName: 'LearnHub Support',
     to,
     subject: 'We received your message — LearnHub Support',
     text: textBody,
+
     html: `
       <div style="font-family:Arial,sans-serif;line-height:1.6;color:#0f172a;max-width:560px">
         <p>${escapeHtml(greeting)}</p>
@@ -141,6 +180,4 @@ export async function sendContactAutoReplyEmail({ to, name, subject }) {
       </div>
     `,
   });
-
-  return true;
 }
