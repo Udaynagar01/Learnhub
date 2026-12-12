@@ -1,3 +1,4 @@
+
 import express from "express";
 import http from "http";
 import { Server } from "socket.io";
@@ -41,25 +42,76 @@ import { uploadsRoot } from "./services/localUpload.js";
 const app = express();
 const server = http.createServer(app);
 
-// =============================
-// Allowed Frontend Origins
-// =============================
+// =====================================
+// ALLOWED FRONTEND ORIGINS
+// =====================================
 
 const allowedOrigins = [
+  // Local development
   "http://localhost:5173",
+  "http://127.0.0.1:5173",
+
+  // Production frontend
   "https://learnhub-client-coral.vercel.app",
+
+  // Vercel deployments
   "https://learnhub-client-git-main-udaydhakad.vercel.app",
   "https://learnhub-client-74wgupk45-udaydhakad.vercel.app",
-];
 
-// =============================
-// Socket.io Setup
-// =============================
+  // Optional environment variable
+  process.env.CLIENT_URL,
+].filter(Boolean);
+
+// =====================================
+// CORS CONFIGURATION
+// =====================================
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Allow requests without browser Origin header
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    if (allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    console.error("CORS BLOCKED:", origin);
+
+    return callback(
+      new Error(`Origin not allowed: ${origin}`)
+    );
+  },
+
+  credentials: true,
+
+  methods: [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+  ],
+
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+  ],
+
+  optionsSuccessStatus: 204,
+};
+
+// =====================================
+// SOCKET.IO SETUP
+// =====================================
 
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
     credentials: true,
+    methods: ["GET", "POST"],
   },
 });
 
@@ -73,7 +125,10 @@ io.use((socket, next) => {
   }
 
   try {
-    const decoded = jwt.verify(token, config.jwt.accessSecret);
+    const decoded = jwt.verify(
+      token,
+      config.jwt.accessSecret
+    );
 
     socket.userId = decoded.userId;
 
@@ -89,130 +144,115 @@ io.on("connection", (socket) => {
   console.log("Socket connected:", socket.id);
 });
 
-// =============================
-// Middlewares
-// =============================
+// =====================================
+// GLOBAL MIDDLEWARES
+// =====================================
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin) return callback(null, true);
-
-      if (allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-
-      return callback(new Error(`Origin not allowed: ${origin}`));
-    },
-    credentials: true,
-  })
-);
+// CORS must execute before API routes.
+app.use(cors(corsOptions));
 
 app.use(
   helmet({
     crossOriginResourcePolicy: {
       policy: "cross-origin",
     },
-  }),
+  })
 );
 
 app.use(cookieParser());
+
+// =====================================
+// STATIC UPLOADS
+// =====================================
 
 app.use(
   "/uploads",
   express.static(uploadsRoot, {
     setHeaders(res) {
-      res.set("Cross-Origin-Resource-Policy", "cross-origin");
-
       res.set(
-        "Access-Control-Allow-Origin",
-        "https://learnhub-client-74wgupk45-udaydhakad.vercel.app",
+        "Cross-Origin-Resource-Policy",
+        "cross-origin"
       );
     },
-  }),
+  })
 );
+
+// =====================================
+// BODY PARSERS
+// =====================================
 
 app.use(
   express.json({
     limit: "10mb",
-  }),
+  })
 );
 
 app.use(
   express.urlencoded({
     extended: true,
-  }),
+  })
 );
 
-// =============================
-// Rate Limit
-// =============================
+// =====================================
+// RATE LIMIT
+// =====================================
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-
   max: 50,
 });
 
 app.use("/api/v1/auth", authLimiter);
 
-// =============================
-// Routes
-// =============================
+// =====================================
+// API ROUTES
+// =====================================
 
 const api = express.Router();
 
 api.use("/auth", authRoutes);
 
 api.use(homeRoutes);
-
 api.use(userRoutes);
-
 api.use(announcementRoutes);
-
 api.use(contactRoutes);
-
 api.use(sitePageRoutes);
-
 api.use(courseRoutes);
-
 api.use(enrollmentRoutes);
-
 api.use(orderRoutes);
-
 api.use(quizRoutes);
-
 api.use(certificateRoutes);
-
 api.use(instructorRoutes);
-
 api.use(mediaRoutes);
-
 api.use(questionRoutes);
-
 api.use(notificationRoutes);
-
 api.use(messageRoutes);
-
 api.use(studentRoutes);
-
 api.use(adminRoutes);
 
 app.use("/api/v1", api);
 
+// =====================================
+// HEALTH CHECK
+// =====================================
+
 app.get("/api/health", (_req, res) => {
-  res.json({
+  res.status(200).json({
     ok: true,
+    message: "LearnHub API is running",
+    environment: config.nodeEnv,
   });
 });
 
-// Error Handler
+// =====================================
+// ERROR HANDLER
+// =====================================
 
 app.use(errorHandler);
 
-// =============================
-// Database Connection
-// =============================
+// =====================================
+// DATABASE CONNECTION
+// =====================================
 
 try {
   await connectDB();
@@ -221,32 +261,43 @@ try {
 
   const admin = await ensureAdminAccount();
 
-  console.log(`Admin login: ${admin.email} / ${config.adminPassword}`);
+  console.log(
+    `Admin login: ${admin.email} / ${config.adminPassword}`
+  );
 
   if (config.nodeEnv === "development") {
     const userCount = await User.countDocuments();
 
     if (userCount === 0) {
-      console.log("Database empty — loading demo data...");
+      console.log(
+        "Database empty — loading demo data..."
+      );
 
       await runSeed();
     }
   }
 } catch (error) {
-  console.log(error);
+  console.error(
+    "Database initialization failed:",
+    error
+  );
 
   process.exit(1);
 }
 
-// =============================
-// Server Start
-// =============================
+// =====================================
+// SERVER START
+// =====================================
 
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
-    console.error(`\nPort ${config.port} is already in use.`);
+    console.error(
+      `Port ${config.port} is already in use.`
+    );
 
-    console.error(`Windows: npx kill-port ${config.port}\n`);
+    console.error(
+      `Windows: npx kill-port ${config.port}`
+    );
   } else {
     console.error(err);
   }
@@ -255,5 +306,12 @@ server.on("error", (err) => {
 });
 
 server.listen(config.port, () => {
-  console.log(`LearnHub API http://localhost:${config.port}`);
+  console.log(
+    `LearnHub API running at http://localhost:${config.port}`
+  );
+
+  console.log(
+    "Allowed CORS Origins:",
+    allowedOrigins
+  );
 });
