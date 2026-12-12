@@ -43,6 +43,12 @@ const app = express();
 const server = http.createServer(app);
 
 // =====================================
+// RENDER REVERSE PROXY CONFIGURATION
+// =====================================
+
+app.set("trust proxy", 1);
+
+// =====================================
 // ALLOWED FRONTEND ORIGINS
 // =====================================
 
@@ -58,7 +64,7 @@ const allowedOrigins = [
   "https://learnhub-client-git-main-udaydhakad.vercel.app",
   "https://learnhub-client-74wgupk45-udaydhakad.vercel.app",
 
-  // Optional environment variable
+  // Environment variable
   process.env.CLIENT_URL,
 ].filter(Boolean);
 
@@ -68,7 +74,6 @@ const allowedOrigins = [
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Allow requests without browser Origin header
     if (!origin) {
       return callback(null, true);
     }
@@ -148,7 +153,6 @@ io.on("connection", (socket) => {
 // GLOBAL MIDDLEWARES
 // =====================================
 
-// CORS must execute before API routes.
 app.use(cors(corsOptions));
 
 app.use(
@@ -156,6 +160,7 @@ app.use(
     crossOriginResourcePolicy: {
       policy: "cross-origin",
     },
+
     crossOriginOpenerPolicy: {
       policy: "same-origin-allow-popups",
     },
@@ -203,6 +208,8 @@ app.use(
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 50,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
 });
 
 app.use("/api/v1/auth", authLimiter);
@@ -264,8 +271,10 @@ try {
 
   const admin = await ensureAdminAccount();
 
+  // Never log admin password
   console.log(
-    `Admin login: ${admin.email} / ${config.adminPassword}`
+    "Admin account initialized:",
+    admin.email
   );
 
   if (config.nodeEnv === "development") {
@@ -310,7 +319,7 @@ server.on("error", (err) => {
 
 server.listen(config.port, () => {
   console.log(
-    `LearnHub API running at http://localhost:${config.port}`
+    `LearnHub API running on port ${config.port}`
   );
 
   console.log(
